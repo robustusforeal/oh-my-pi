@@ -140,6 +140,7 @@ import type { ExtensionUISearchSource } from "./search-select";
 
 import {
 	cfgExtensionAssistantTextRenderers,
+	cfgExtensionHandlersSessionStopTimeoutMs,
 	cfgExtensionHandlersToolCallTimeoutMs,
 	cfgExtensionTranscriptPresenters,
 } from "../settings";
@@ -201,8 +202,12 @@ export function testSetSessionShutdownHandlerTimeoutMs(timeoutMs: number): void 
 
 /** Per-event handler budget. Defaults to the generic cap; `session_shutdown`
  *  uses its own short cap so teardown stays prompt. */
-function handlerTimeoutForEvent(eventType: string): number {
-	return eventType === "session_shutdown" ? sessionShutdownHandlerTimeoutMs : extensionHandlerTimeoutMs;
+function handlerTimeoutForEvent(eventType: string, settings?: Settings): number {
+	if (eventType === "session_shutdown") return sessionShutdownHandlerTimeoutMs;
+	if (eventType === "session_stop" && settings) {
+		return normalizeHandlerTimeout(cfgExtensionHandlersSessionStopTimeoutMs.get(settings));
+	}
+	return extensionHandlerTimeoutMs;
 }
 
 const EXTENSION_HANDLER_TIMEOUT = Symbol("extensionHandlerTimeout");
@@ -2496,7 +2501,7 @@ export class ExtensionRunner {
 			return result as RunnerEmitResult<TEvent>;
 		}
 
-		const timeoutMs = handlerTimeoutForEvent(event.type);
+		const timeoutMs = handlerTimeoutForEvent(event.type, this.settings);
 		const signal =
 			RELEASING_SIGNAL_EVENTS[event.type] && "signal" in event && event.signal instanceof AbortSignal
 				? event.signal

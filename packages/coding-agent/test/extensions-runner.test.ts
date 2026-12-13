@@ -878,6 +878,35 @@ describe("ExtensionRunner", () => {
 			]);
 		});
 
+		it("uses the configured session_stop timeout and falls back to the default for invalid values (#22769)", async () => {
+			const hangStop = { "hang.ts": ext(`pi.on("session_stop", async () => { await Promise.withResolvers().promise; });`) };
+			const { runner, errors } = await setup(hangStop, {
+				settings: Settings.isolated({ "extensionHandlers.sessionStopTimeoutMs": 10 }),
+			});
+			expect(await runner.emitSessionStop(stopEvent({ turn_id: 1 }))).toBeUndefined();
+			expect(errors).toEqual([
+				{ extensionPath: extPath("hang.ts"), event: "session_stop", error: "handler timed out after 10ms" },
+			]);
+
+			const { loaded } = await setup(hangStop);
+			const overlayPath = path.join(tempDir.path(), "invalid-stop-timeout.yml");
+			fs.writeFileSync(overlayPath, "extensionHandlers:\n  sessionStopTimeoutMs: -1\n");
+			const settings = await Settings.loadIsolated({ inMemory: true, cwd: tempDir.path(), configFiles: [overlayPath] });
+			vi.useFakeTimers();
+			let settled = false;
+			const stop = makeRunner(loaded, { settings })
+				.emitSessionStop(stopEvent({ turn_id: 2 }))
+				.then(() => {
+					settled = true;
+				});
+			vi.advanceTimersByTime(EXTENSION_HANDLER_TIMEOUT_MS - 1);
+			await Promise.resolve();
+			expect(settled).toBe(false);
+			vi.advanceTimersByTime(1);
+			await stop;
+			expect(settled).toBe(true);
+		});
+
 		it("observes a session_stop signal aborted synchronously by the handler", async () => {
 			const { runner } = await setup({
 				"self-cancel.ts": ext(`pi.on("session_stop", async (_event, ctx) => {
